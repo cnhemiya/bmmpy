@@ -10,6 +10,9 @@ __pycache__/
 *.so
 
 # Distribution / packaging
+# 注意：以下 lib/ var/ parts/ target/ 已加根锚定（模板原本无锚定，会匹配任意深度，
+# 例如将来出现 bmmpy/lib/ 或 tests/target/ 会被静默忽略——"文件存在却不进 git"
+# 是极难排查的一类问题）。build/lib 仍由 build/ 规则覆盖，未受影响。
 .Python
 build/
 develop-eggs/
@@ -17,11 +20,11 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
-lib64/
-parts/
+/lib/
+/lib64/
+/parts/
 sdist/
-var/
+/var/
 wheels/
 share/python-wheels/
 *.egg-info/
@@ -72,7 +75,7 @@ instance/
 docs/_build/
 
 # PyBuilder
-target/
+/target/
 
 # Jupyter Notebook
 .ipynb_checkpoints
@@ -116,3 +119,51 @@ dmypy.json
 
 # Pyre type checker
 .pyre/
+
+# ── 以下为 bmmpy 项目定制段（2026-12-03 补充，逐条附依据） ──────────────
+
+# 其它类型检查／格式化器缓存。依据：本仓库门禁已用到 mypy／black／flake8，
+# 将来换 ruff／pytype 时不必再回来补。
+.ruff_cache/
+.pytype/
+__pypackages__/
+
+# 构建隔离产物。依据：门禁命令是 `python3 -m pip wheel --no-deps -w <tmpdir> .`，
+# 默认启用构建隔离，旧版 setuptools 会写出 pip-wheel-metadata/。
+pip-wheel-metadata/
+*.egg-link
+wheelhouse/
+
+# 操作系统与编辑器垃圾。依据：本仓库同时面向 Windows（bmmpy/bmminput.py 依赖
+# pywin32）与 Linux（CI 与维护环境），跨平台协作时这些文件必然出现。
+.DS_Store
+._*
+.Spotlight-V100
+.Trashes
+Thumbs.db
+desktop.ini
+$RECYCLE.BIN/
+*.swp
+*.swo
+*~
+
+# 本地实验产物统一放仓库外（/tmp）。这里只挡掉误建在仓库内的副本／变异体，
+# 依据：SPEC.md 的 review-process 要求"变异只在 /tmp 副本上做"，但挡不住手滑。
+/_tmp/
+/scratch/
+/mutants/
+
+# ── 有意【不】忽略的东西（改动前请先读理由，别顺手加回来） ──────────────
+#
+# *.part  ——  bmmhttp._write_atomically 的临时文件后缀。原子写被中断时会残留，
+#             这正是希望它【显形】的场景：一旦 ignore，磁盘污染就变成隐形，
+#             而 AGENTS.md 的提交前 checklist 明确要求人工确认"无 .part 残留"。
+#
+# *.pth   ——  docs/bmmpy.pth 是被跟踪的正常文件（维护者裁决保留），
+#             任何 .pth 全局忽略都会伤到它。
+#
+# docs/   ——  docs/spec/ 是规范库正文，不是文档构建产物；要挡产物请只写
+#             docs/_build/（上面已有）。
+#
+# .vscode/ ——  已被 git 跟踪（既有约定）。若你想改为个人配置，须先
+#             `git rm -r --cached .vscode` 再在此处加规则，二步都要留痕。
