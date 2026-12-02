@@ -5,15 +5,23 @@ LICENSE  MulanPSL2
 @date    2024-10-28 00:04
 
 @brief 模拟按键，windows 版
+
+依赖 pywin32 与 ctypes.windll，功能仅在 Windows 上可用。为了让本模块在非 Windows
+平台上也能被正常导入（不再抛 ModuleNotFoundError / ImportError），win32 相关依赖
+全部采用**惰性导入**：模块顶层只保留跨平台可用的 ctypes 符号与常量表，真正的
+win32 依赖由各函数体第一行的 _require_win32() 统一获取并缓存。
+
+.. note::
+   惰性导入带来一处对外行为变更：模块级名 ``win32api``、``win32con``、
+   ``win32clipboard``、``windll`` 不再出现在 ``dir(bmmpy.bmminput)`` 中，
+   ``bmmpy.bmminput.win32clipboard`` 这类访问方式随之失效。需要直接调用这些库时，
+   请在调用方自行 ``import win32clipboard``。
 """
 
-import win32api
-import win32con
-import win32gui
-import win32clipboard
-from ctypes import *
+import sys
 import time
-
+from ctypes import Structure, byref, c_ulong
+from types import SimpleNamespace
 
 VK_CODE = {
     "backspace": 0x08,
@@ -160,12 +168,61 @@ VK_CODE = {
     "[": 0xDB,
     "\\": 0xDC,
     "]": 0xDD,
-    "\"": 0xDE,
-    "`": 0xC0}
+    '"': 0xDE,
+    "`": 0xC0,
+}
 
 
 class POINT(Structure):
     _fields_ = [("x", c_ulong), ("y", c_ulong)]
+
+
+# ctypes 的 Structure / byref / c_ulong 在 Linux、macOS 等所有平台上都可用，所以上面的
+# POINT 与下面的 VK_CODE 留在模块顶层照常定义，**不需要**延迟；真正平台专属的只有
+# ctypes.windll 和三个 pywin32 模块，它们只出现在 _require_win32() 内部。
+_WIN32_DEPS: SimpleNamespace | None = None
+
+
+def _require_win32() -> SimpleNamespace:
+    """惰性导入并缓存 Windows 专属依赖。
+
+    只在本模块的 Windows 专属函数被真正调用时才执行导入，所以在 Linux、macOS 上
+    ``import bmmpy.bmminput`` 本身不会失败，只有调用这些函数时才抛 ImportError。
+    导入成功后结果缓存进模块级 ``_WIN32_DEPS``，后续调用不再重复导入。
+
+    Returns:
+        SimpleNamespace: 含 ``win32api``、``win32con``、``win32clipboard``、
+            ``windll`` 四个属性的命名空间。
+
+    Raises:
+        ImportError: 当前平台不是 Windows，或 pywin32 未安装；消息中给出安装指引。
+    """
+    global _WIN32_DEPS
+    if _WIN32_DEPS is not None:
+        return _WIN32_DEPS
+    if sys.platform != "win32":
+        reason = f"当前平台 {sys.platform!r} 不是 Windows，ctypes 在该平台不导出 windll"
+    else:
+        try:
+            import win32api
+            import win32clipboard
+            import win32con
+            from ctypes import windll
+        except ImportError as exc:
+            reason = f"依赖 pywin32 未安装或不可用：{exc}"
+        else:
+            _WIN32_DEPS = SimpleNamespace(
+                win32api=win32api,
+                win32con=win32con,
+                win32clipboard=win32clipboard,
+                windll=windll,
+            )
+            return _WIN32_DEPS
+    raise ImportError(
+        f"bmmpy.bmminput 仅支持 Windows。原因：{reason}。"
+        '请安装依赖：pip install "bmmpy[input]"（或 pip install pywin32）。'
+        "非 Windows 平台无法使用本模块，请改用跨平台方案（如 pynput）。"
+    )
 
 
 def get_mouse_pos():
@@ -174,9 +231,13 @@ def get_mouse_pos():
 
     Returns:
         (x, y): 鼠标当前位置的坐标
+
+    Raises:
+        ImportError: 当前平台非 Windows，或 pywin32 未安装。
     """
+    deps = _require_win32()
     po = POINT()
-    windll.user32.GetCursorPos(byref(po))
+    deps.windll.user32.GetCursorPos(byref(po))
     return int(po.x), int(po.y)
 
 
@@ -188,7 +249,8 @@ def set_mouse_pos(x, y):
         x: 新的 x 坐标
         y: 新的 y 坐标
     """
-    windll.user32.SetCursorPos(x, y)
+    deps = _require_win32()
+    deps.windll.user32.SetCursorPos(x, y)
 
 
 def mouse_click(x=None, y=None):
@@ -197,12 +259,16 @@ def mouse_click(x=None, y=None):
 
     Args:
         x, y: 要单击的坐标位置
+
+    Raises:
+        ImportError: 当前平台非 Windows，或 pywin32 未安装。
     """
+    deps = _require_win32()
     if x is not None and y is not None:
         set_mouse_pos(x, y)
         time.sleep(0.05)
-    win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
-    win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+    deps.win32api.mouse_event(deps.win32con.MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+    deps.win32api.mouse_event(deps.win32con.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
     time.sleep(0.01)
 
 
@@ -212,14 +278,18 @@ def mouse_db_click(x=None, y=None):
 
     Args:
         x, y: 要双击的坐标位置
+
+    Raises:
+        ImportError: 当前平台非 Windows，或 pywin32 未安装。
     """
+    deps = _require_win32()
     if x is not None and y is not None:
         set_mouse_pos(x, y)
         time.sleep(0.05)
-    win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
-    win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
-    win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
-    win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+    deps.win32api.mouse_event(deps.win32con.MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+    deps.win32api.mouse_event(deps.win32con.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+    deps.win32api.mouse_event(deps.win32con.MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+    deps.win32api.mouse_event(deps.win32con.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
     time.sleep(0.01)
 
 
@@ -229,9 +299,13 @@ def key_click(key):
 
     Args:
         key: 要按下的键名
+
+    Raises:
+        ImportError: 当前平台非 Windows，或 pywin32 未安装。
     """
-    win32api.keybd_event(VK_CODE[key], 0, 0, 0)
-    win32api.keybd_event(VK_CODE[key], 0, win32con.KEYEVENTF_KEYUP, 0)
+    deps = _require_win32()
+    deps.win32api.keybd_event(VK_CODE[key], 0, 0, 0)
+    deps.win32api.keybd_event(VK_CODE[key], 0, deps.win32con.KEYEVENTF_KEYUP, 0)
     time.sleep(0.01)
 
 
@@ -242,11 +316,15 @@ def key_combo(key1, key2):
     Args:
         key1: 第一个键名
         key2: 第二个键名
+
+    Raises:
+        ImportError: 当前平台非 Windows，或 pywin32 未安装。
     """
-    win32api.keybd_event(VK_CODE[key1], 0, 0, 0)
-    win32api.keybd_event(VK_CODE[key2], 0, 0, 0)
-    win32api.keybd_event(VK_CODE[key2], 0, win32con.KEYEVENTF_KEYUP, 0)
-    win32api.keybd_event(VK_CODE[key1], 0, win32con.KEYEVENTF_KEYUP, 0)
+    deps = _require_win32()
+    deps.win32api.keybd_event(VK_CODE[key1], 0, 0, 0)
+    deps.win32api.keybd_event(VK_CODE[key2], 0, 0, 0)
+    deps.win32api.keybd_event(VK_CODE[key2], 0, deps.win32con.KEYEVENTF_KEYUP, 0)
+    deps.win32api.keybd_event(VK_CODE[key1], 0, deps.win32con.KEYEVENTF_KEYUP, 0)
     time.sleep(0.01)
 
 
@@ -256,7 +334,12 @@ def key_clicks(s=""):
 
     Args:
         s: 要按下的键序列
+
+    Raises:
+        ImportError: 当前平台非 Windows，或 pywin32 未安装。
     """
+    # 先取一次依赖：让不支持的平台在按下第一个键之前就失败，而不是半途崩
+    _require_win32()
     for c in s:
         key_click(c)
 
@@ -265,12 +348,25 @@ def get_clipboard_text():
     """
     获取剪切板文本
 
+    剪贴板锁的释放由 try/finally 保证：无论取数据成功还是抛出异常，
+    CloseClipboard 都会被调用恰好一次。OpenClipboard 自身失败时不会进入
+    try 块，因此也不会去关闭一把没有打开的锁。
+
     Returns:
         str: 剪切板中的文本内容
+
+    Raises:
+        ImportError: 当前平台非 Windows，或 pywin32 未安装（此时尚未打开剪贴板）。
+        pywintypes.error: 底层 win32clipboard 调用失败时原样向上抛出；
+            抛出前剪贴板锁已经释放。
     """
-    win32clipboard.OpenClipboard()
-    txt = win32clipboard.GetClipboardData(win32con.CF_UNICODETEXT)
-    win32clipboard.CloseClipboard()
+    deps = _require_win32()
+    deps.win32clipboard.OpenClipboard()
+    try:
+        txt = deps.win32clipboard.GetClipboardData(deps.win32con.CF_UNICODETEXT)
+    finally:
+        # 取数据成功与否都要释放锁，否则本进程永久占用剪贴板，全机其他程序读不到（P-04）
+        deps.win32clipboard.CloseClipboard()
     return txt
 
 
@@ -278,10 +374,23 @@ def set_clipboard_text(txt):
     """
     设置剪切板文本
 
+    剪贴板锁的释放由 try/finally 保证：无论清空或写入是否抛出异常，
+    CloseClipboard 都会被调用恰好一次。OpenClipboard 自身失败时不会进入
+    try 块，因此也不会去关闭一把没有打开的锁。
+
     Args:
         txt (str): 要设置的文本内容
+
+    Raises:
+        ImportError: 当前平台非 Windows，或 pywin32 未安装（此时尚未打开剪贴板）。
+        pywintypes.error: 底层 win32clipboard 调用失败时原样向上抛出；
+            抛出前剪贴板锁已经释放。
     """
-    win32clipboard.OpenClipboard()
-    win32clipboard.EmptyClipboard()
-    win32clipboard.SetClipboardData(win32con.CF_UNICODETEXT, txt)
-    win32clipboard.CloseClipboard()
+    deps = _require_win32()
+    deps.win32clipboard.OpenClipboard()
+    try:
+        deps.win32clipboard.EmptyClipboard()
+        deps.win32clipboard.SetClipboardData(deps.win32con.CF_UNICODETEXT, txt)
+    finally:
+        # 置入失败同样必须释放锁；成功时 CloseClipboard 也不会破坏已置入的数据（P-04）
+        deps.win32clipboard.CloseClipboard()
