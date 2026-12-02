@@ -35,12 +35,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "bmmpy"
-# 静态版本号，与仓库最新 tag v0.2.1 对齐。
+# 静态版本号，与仓库最新 tag v0.3.0 对齐（改版本号必须同步打 tag，反之亦然）。
+# 对账：python3 scripts/spec_guard.py 会校验 pyproject version 与最新 tag、文档声明三处一致。
 # 尚未改用 dynamic 的原因（阻塞项）：bmmpy/__init__.py 当前是 0 字节空文件，
 # `dynamic = ["version"]` + `attr = "bmmpy.__version__"` 会因取不到属性而构建失败。
 # 还债方式：__init__.py 补上 __version__ 后，删除本行并改用
 #   dynamic = ["version"] + [tool.setuptools.dynamic] version = {attr = "bmmpy.__version__"}
-version = "0.2.1"
+version = "0.3.0"
 description = "苞米面 Python 库（bmmpy）—— 文件 / 字符串 / 哈希 / 日期 / HTTP / 图像 / Windows 输入 / ADB 辅助的纯 Python 工具集"
 readme = "README.md"
 # 维护者拍板：最低支持 Python 3.10（代码已使用 PEP 585 内置泛型 dict[str, str] / list[int]，

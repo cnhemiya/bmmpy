@@ -5,11 +5,11 @@
 
 ## 0 一句话状态
 
-`bmmpy` 是 Python 工具库（哈希／字符串／文件／HTTP／图像／键鼠输入／adb 助手），MulanPSL-2.0，版本 `0.2.1`，`requires-python >= 3.10`。它刚经历一轮完整的安全审计与重构：**124 条发现、八批修复、六轮独立复核、一轮测试补强**，安全底线已由测试锁死。当前 **`1270 passed`**、`flake8 0`、全仓 AST 红线扫描**全 0**、总覆盖率 **83%**（`keycode.py`／`bmmimage.py` 有意不测，理由见 `docs/spec/module-map.md` 表末）。
+`bmmpy` 是 Python 工具库（哈希／字符串／文件／HTTP／图像／键鼠输入／adb 助手），MulanPSL-2.0，版本 `0.3.0`，`requires-python >= 3.10`。它刚经历一轮完整的安全审计与重构：**124 条发现、八批修复、六轮独立复核、一轮测试补强**，安全底线已由测试锁死。当前 **`1270 passed`**、`flake8 0`、全仓 AST 红线扫描**全 0**、总覆盖率 **83%**（`keycode.py`／`bmmimage.py` 有意不测，理由见 `docs/spec/module-map.md` 表末）。
 
 - 远端：`github → git@github.com:cnhemiya/bmmpy.git`，分支 `master`
 - **没有 CI**：所有门禁靠人工执行并贴出真实输出
-- 仓库内有大量**未提交**改动（7 个已跟踪文件被改 + 若干新文件 untracked）；工作区状态就是交付状态
+- **工作区干净**：审计与重构的全部改动已提交并推送到 `github`／`origin`(gitee)／`my` 三个远程，随 `v0.3.0` 发布
 
 ## 1 文档地图（先查这里，别急着读源码）
 
@@ -54,7 +54,7 @@ git --no-pager diff --no-ext-diff --ignore-cr-at-eol --numstat
 | `adbhelper/adbutils.py` | adb 封装（45 个公有成员） | `shell=False` 唯一出口 `__run`；两条通路严格分离（本机 adb 通路可 `shlex.split`，设备 shell 通路必须整串单 argv）；序列号白名单 + 主机级命令 **argv 形状**表；三档超时不可撤销；日志脱敏 |
 | `bmmhttp.py` | HTTP 取数／下载 | 协议白名单（`urlsplit().scheme`，禁前缀匹配）；原子落盘 `O_EXCL` + **写入前 `fchmod`** + `os.replace`；不跟随符号链接；取数失败不得截断目标 |
 | `bmmfile.py` | 文件遍历／批量命令 | 无 `os.system`；`get_last_exec_status()` → `ExecStatus` 可观测出口；超时 300s |
-| `bmminput.py` | Windows 键鼠／剪贴板 | **惰性导入**（`_require_win32()` 唯一入口，非 Windows 可导入、调用才抛中文 `ImportError`）；剪贴板 `try/finally` 恒释放；**此文件 index 侧仍是 CRLF** |
+| `bmminput.py` | Windows 键鼠／剪贴板 | **惰性导入**（`_require_win32()` 唯一入口，非 Windows 可导入、调用才抛中文 `ImportError`）；剪贴板 `try/finally` 恒释放；行尾已规范化为 LF（`chore(git)` 纯行尾 commit） |
 | `bmmimage.py` | OpenCV 图像 | 依赖 `opencv-python`；**本机未安装该库，此模块不可测**，任何"已通过"不覆盖它 |
 | `bmmhash.py`／`bmmstring.py`／`bmmdatetime.py` | 哈希／字符串／日期 | 小模块 |
 | `adbhelper/keycode.py` | 键码表 | 安全批次未涉及 |

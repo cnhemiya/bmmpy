@@ -3,7 +3,7 @@
 """
 LICENSE  MulanPSL2
 
-@brief bmmpy 规范库自检工具：死链、悬空编号、基线数字漂移三类文档失效的检查。
+@brief bmmpy 规范库自检：死链、文字死链、悬空编号、重复定义、基线数字漂移、版本声明不一致。
 
 为什么存在
 ----------
@@ -256,6 +256,59 @@ def check_baseline_numbers(docs, total_cases, n_files, coverage_pct):
     return problems, found
 
 
+def check_version_consistency(docs):
+    """校验 pyproject 的 version、文档中的版本声明、指向 HEAD 的 tag 三处一致。
+
+    依据：本仓库曾长期处于"pyproject 自称 0.2.1，而 tag v0.2.1 指向 23 个 commit
+    前的旧提交"的状态，无人发现。版本号是对外契约，必须机械对账。
+    """
+    problems = []
+    import pathlib
+
+    py = pathlib.Path(ROOT, "pyproject.toml").read_text(encoding="utf-8")
+    m = re.search(r"^version\s*=\s*\"([^\"]+)\"$", py, re.M)
+    if not m:
+        return ["pyproject.toml 未找到 version 字段"]
+    ver = m.group(1)
+
+    claims = {}
+    agents = pathlib.Path(ROOT, "AGENTS.md").read_text(encoding="utf-8")
+    for x in re.findall(r"版本\s*`\s*(\d+\.\d+\.\d+)\s*`", agents):
+        claims.setdefault(x, set()).add("AGENTS.md 的版本声明")
+    env = pathlib.Path(ROOT, "docs", "spec", "environment-setup.md")
+    if env.exists():
+        for x in re.findall(
+            r"bmmpy-(\d+\.\d+\.\d+)-py3-none-any\.whl", env.read_text(encoding="utf-8")
+        ):
+            claims.setdefault(x, set()).add("environment-setup.md 的 wheel 名")
+
+    for x, where in claims.items():
+        if x != ver:
+            problems.append(
+                "文档声明版本 %s（%s）与 pyproject 的 %s 不符" % (x, "、".join(sorted(where)), ver)
+            )
+    if not claims:
+        problems.append(
+            "未在 AGENTS.md／environment-setup.md 找到版本声明，"
+            "本项检查已空转（声明格式被改动？）"
+        )
+
+    proc = subprocess.run(
+        ["git", "tag", "--points-at", "HEAD"], capture_output=True, text=True, cwd=ROOT
+    )
+    tags = [x for x in proc.stdout.split() if re.fullmatch(r"v\d+\.\d+\.\d+", x)]
+    if not tags:
+        problems.append(
+            "HEAD 上没有 v*.*.* 形态的 tag，而 pyproject 版本为 %s"
+            "（发布须先 bump commit 再打 tag）" % ver
+        )
+    else:
+        for tg in tags:
+            if tg != "v" + ver:
+                problems.append("HEAD 的 tag %s 与 pyproject 版本 v%s 不一致" % (tg, ver))
+    return problems
+
+
 def main():
     parser = argparse.ArgumentParser(description="bmmpy 规范库自检")
     parser.add_argument(
@@ -284,6 +337,7 @@ def main():
         )
     problems, found = check_baseline_numbers(docs, total_cases, n_files, coverage_pct)
     sections.append(("基线数字漂移", problems))
+    sections.append(("版本声明不一致", check_version_consistency(docs)))
 
     failed = 0
     for title, items in sections:

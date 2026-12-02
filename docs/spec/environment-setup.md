@@ -66,7 +66,7 @@ PYTHONNOUSERSITE=1 python3 -c "import bmmpy"   → ImportError（注入被断开
 | 类型（CI 口径） | `mypy` + win32 存根 | **`Success: no issues found in 11 source files`** |
 | 编译 | `python3 -m compileall -q bmmpy/` | **rc=0** |
 | 规范库自检 | `python3 scripts/spec_guard.py --full` | 死链／文字死链／悬空编号／重复定义／基线数字漂移全 0 |
-| 打包 | `python3 -m pip wheel --no-deps -w <tmpdir> .` | 产出 `bmmpy-0.2.1-py3-none-any.whl` |
+| 打包 | `python3 -m pip wheel --no-deps -w <tmpdir> .` | 产出 `bmmpy-0.3.0-py3-none-any.whl`（须与 pyproject 的 version 一致） |
 | 覆盖率 | `python3 -m coverage run --source=bmmpy -m pytest tests/ -q && python3 -m coverage report -m --include="bmmpy/*"` | **总 83%**；`adbutils` 97／`bmmhttp` 97／`bmmfile` 97／`bmminput` 90／`bmmstring`·`bmmhash`·`bmmdatetime` 100 |
 
 > **`mypy` 的 3 条不是"可忽略的存量"**：它们是缺 `types-pywin32` 导致的存根缺失。装上后即归零。**禁止**用 `ignore_missing_imports` 把它们抹掉——那会同时掩盖真实的依赖缺失。
