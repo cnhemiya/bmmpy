@@ -29,7 +29,7 @@ def md5_string(text: str = "", encoding: str = "utf-8") -> str:
 
     Examples:
         >>> md5_string("hello")
-        '5d41402abc4b2a76b9719d911017c593'
+        '5d41402abc4b2a76b9719d911017c592'
         >>> md5_string("", "utf-8")
         'd41d8cd98f00b204e9800998ecf8427e'
     """

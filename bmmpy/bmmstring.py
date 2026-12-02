@@ -7,7 +7,6 @@ LICENSE  MulanPSL2
 @brief 字符串相关
 """
 
-
 from typeguard import typechecked
 
 
