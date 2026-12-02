@@ -1,0 +1,423 @@
+# ============================================================================
+# bmmpy 打包与质量门禁配置（PEP 621 / setuptools 后端）
+#
+# 本文件新建的动机（均为实测事实，见交付说明）：
+#   * 仓库原先没有 pyproject.toml / setup.py / setup.cfg，`pip install .` 必然失败，
+#     只能靠把 docs/bmmpy.pth 手工复制进 ~/.local/lib/python3.11/site-packages/
+#     注入 sys.path 才能 import —— 本文件用于终结该 hack。
+#   * 最低支持 Python 版本由维护者拍板为 >=3.10；运行时类型检查库拍板为 typeguard。
+#
+# 门禁的总原则：**配置贴合真实基线，但不为凑绿灯而关掉真实缺陷。**
+# 因此本文件里的每一项 ignore / per-file-ignores 都在紧邻注释中写明
+# 「它掩盖了什么」与「怎样删掉它」。
+# 当前状态（2026-12-02 本批收口，数字见各组配置末尾）：flake8 / black / pytest 在
+#   门禁口径下已全绿；`mypy` 在**本开发机**上仍有 4 条，且这 4 条**不是代码缺陷**
+#   （3 条缺 types-pywin32 存根、1 条 typeshed 的 ctypes.windll 平台误报）——在按
+#   文件末尾「备忘 2」建好的 venv 里跑应为 **0 errors**，CI 请以 0 为断言目标。
+# 历史作废数字（旧文档/旧报告里若出现请一并纠正）：flake8 31/18 条、black 6/5 与 1/1 与
+#   7/6、mypy 12/9 条、真实缺陷 5 条与 7 条清单中的旧行号。
+# ============================================================================
+
+[build-system]
+# 为什么是这组约束（全部为 PyPI 实测：setuptools 最新 84.2.1、packaging 最新 26.4）：
+#   * setuptools>=77 —— 本文件用了 PEP 639 的 `license = "<SPDX 表达式>"` 字符串写法，
+#     该写法要求 setuptools>=77；同时 >=61 才支持 PEP 621 的 [project] 表。
+#   * 上界 <85 / <26 —— 刻意加上界。理由不是"担心未来功能"，而是构建后端一旦破坏性
+#     变更，`pip install .` 会在**别人机器上**静默失败或产出错误元数据，而本仓库没有
+#     任何 CI 能提前发现。上界把"升级到未验证的 major"变成维护者的显式动作。
+#     实测：setuptools 84.2.1 + packaging 26.4 构建成功（见交付说明的 wheel 重建输出）。
+#   * 代价（如实记录）：抬高下限后，**本机系统 setuptools 66.1.1 不再满足要求**，
+#     `pip wheel --no-build-isolation` / `pip install --no-build-isolation` 在未装新
+#     setuptools 的机器上会直接失败；必须走默认的 build isolation（需可访问索引）。
+#   * packaging 是 PEP 639 许可证表达式解析所需，显式声明以免靠 setuptools 的隐式携带。
+requires = ["setuptools>=77,<85", "packaging>=24.2,<27"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bmmpy"
+# 静态版本号，与仓库最新 tag v0.2.1 对齐。
+# 尚未改用 dynamic 的原因（阻塞项）：bmmpy/__init__.py 当前是 0 字节空文件，
+# `dynamic = ["version"]` + `attr = "bmmpy.__version__"` 会因取不到属性而构建失败。
+# 还债方式：__init__.py 补上 __version__ 后，删除本行并改用
+#   dynamic = ["version"] + [tool.setuptools.dynamic] version = {attr = "bmmpy.__version__"}
+version = "0.2.1"
+description = "苞米面 Python 库（bmmpy）—— 文件 / 字符串 / 哈希 / 日期 / HTTP / 图像 / Windows 输入 / ADB 辅助的纯 Python 工具集"
+readme = "README.md"
+# 维护者拍板：最低支持 Python 3.10（代码已使用 PEP 585 内置泛型 dict[str, str] / list[int]，
+# 该语法运行时最低要求正是 3.9；此处取 3.10 是策略决定，不是语法限制）。
+requires-python = ">=3.10"
+# PEP 639 SPDX 字符串写法（原 `{ text = "MulanPSL-2.0" }` 表形式已被 setuptools 弃用）。
+# 已实测：setuptools 84.2.1 + packaging 26.4 下构建成功且无弃用警告，METADATA 产出
+#   `License-Expression: MulanPSL-2.0` 与 `License-File: LICENSE`（wheel 重建输出见交付说明）。
+# 仍不填 License :: classifier —— MulanPSL-2.0 不在 PyPI 的 OSI-approved 列表内，
+# 填 classifier 会在 twine check 时误导使用者。
+# 依赖前提：该写法要求 build-system.requires 里的 setuptools>=77（见文件顶部）。
+license = "MulanPSL-2.0"
+authors = [{ name = "cnhemiya" }]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+]
+keywords = ["bmmpy", "utilities", "adb", "file", "hash"]
+
+# ── 运行时依赖（唯一事实来源；requirements.txt 是本表的等价镜像）──────────────
+# 防漂移手段（不新增文件，故用可执行校验命令而非 CI 脚本）：
+#   1) 本表是唯一定义处，requirements.txt 顶部注释已写明并附一行校验命令；
+#   2) 该命令用 tomllib 读出本表，与 requirements.txt 的非注释行做集合相等比较，
+#      任一侧多写、少写或版本串写法不同都会打印「漂移: ...」。
+dependencies = [
+    "typeguard>=4,<5",
+    "numpy>=1.24,<3",
+    "opencv-python>=4.6,<5",
+]
+
+# ── 可选依赖 ──────────────────────────────────────────────────────────────
+[project.optional-dependencies]
+# bmmpy/bmminput.py:10-12 需要 pywin32（win32api / win32con / win32clipboard）。
+#   （旧记录里写的 10-13 与 win32gui 已作废：13 行现在是 `from ctypes import ...`，
+#     而 win32gui 是死导入，本批已从源码删除。）
+#
+# 为什么选 extras 而不是放进 [project.dependencies] + 环境标记：
+#   * 实测 `pip download pywin32`（Linux, pip 26.2.1）返回
+#     `ERROR: No matching distribution found for pywin32` —— 该发行版根本没有非 Windows 包。
+#     即便加上 `; sys_platform == "win32"` 能让 Linux 解析通过，把 Windows 专用库塞进
+#     每个用户的默认安装路径在语义上也是错的：bmmpy/__init__.py 为空，`import bmmpy`
+#     不会触发 `import bmmpy.bmminput`，pywin32 对绝大多数用户并非必需。
+#   * extras 让「要用鼠标键盘/剪贴板模拟」的用户显式安装：pip install -e ".[input]"。
+#   * 保留 `sys_platform == "win32"` 标记作为第二道防线：这样即使有人把本 extras
+#     整体并入依赖列表，Linux/macOS 上也不会解析失败。
+# 注意（本批复核后仍然成立）：本条只解决「依赖元数据未声明」这一层。实测
+#       bmmpy/bmminput.py:10-12 至今仍是裸导入（无 try/except ImportError 兜底），
+#       因此在非 Windows 上 `import bmmpy.bmminput` 依旧直接抛 ModuleNotFoundError；
+#       且在 Linux 上执行 `pip install -e ".[input]"` 会被 marker 过滤成「什么都不装」
+#       且不报错，极易被误认为已装好。源码级兜底仍属未决项。
+input = ["pywin32>=306; sys_platform == 'win32'"]
+
+# 开发依赖与运行时依赖分离的理由：requirements.txt / [project.dependencies] 会被
+# 下游用户安装，工具链进去会污染其环境并放大版本冲突面；反之工具链不需要锁进运行时约束。
+# 安装：pip install -e ".[dev]"
+dev = [
+    "black>=24",
+    # flake8 7.x；见下文 [tool.black] 注释——flake8 不读本文件，参数需写在命令行或 .flake8。
+    "flake8>=7",
+    "mypy>=1.8",
+    "pytest>=7.2",
+    # 为 bmmpy/bmminput.py 的 win32 导入提供真存根，避免用 ignore_missing_imports 掩盖。
+    # 有效性已实测：挂上它跑 `mypy --platform win32` 可把 3 条 win32 存根错误全部消掉
+    # （3 → 0，Success），详见 [tool.mypy] 末尾「win32 存根」与文件末尾「备忘 2」。
+    "types-pywin32>=306",
+]
+
+# ── 项目地址（取自 README.md 的 GITEE 地址）───────────────────────────────
+[project.urls]
+Homepage = "https://gitee.com/cnhemiya/bmmpy"
+Repository = "https://gitee.com/cnhemiya/bmmpy"
+
+# ============================================================================
+# 包发现
+# ============================================================================
+[tool.setuptools]
+# 两个 __init__.py 都存在（均为 0 字节），因此用常规包发现，不启用 namespace。
+include-package-data = false
+
+[tool.setuptools.packages.find]
+where = ["."]
+# 必须同时收进 bmmpy 与 bmmpy.adbhelper；`bmmpy*` 覆盖两者。
+# 刻意不收 docs/（内含用于假安装的 bmmpy.pth）与 tests/，避免把仓库绝对路径打进 wheel。
+include = ["bmmpy*"]
+exclude = ["docs*", "tests*"]
+namespaces = false
+
+# ============================================================================
+# black
+# ============================================================================
+[tool.black]
+# 100 列是实测出来的取值（本批 black 收口后重新复核，结论未变）：
+#   * 默认 79 列下仍有 29 条 E501（bmmpy + tests 合计），最长的一行是
+#     tests/test_bmmfile.py:51（正好 100 列），其后为 bmmpy/bmmfile.py:23（98 列）、
+#     bmmpy/adbhelper/adbutils.py:68（96 列）；
+#   * 取 100 列后 E501 归零。⇒ **100 是本仓库当前不能再降的下限**：降到 99 会让
+#     tests/test_bmmfile.py:51 立刻变红，而 black 与 flake8 必须同值才不会互相打架。
+line-length = 100
+target-version = ["py310"]
+extend-exclude = '''
+/(
+    \.git
+  | \.mypy_cache
+  | \.pytest_cache
+  | build
+  | dist
+  | __pycache__
+)/
+'''
+# 执行口径与当前基线（口径为 bmmpy + tests，共 13 个 .py 文件）：
+#   `black --check bmmpy tests` → **13 files would be left unchanged**
+#   ⇒ 格式化债务已清偿，black 门禁现为绿且幂等。
+#   ⚠ 该数字由**负责人实测**提供：本任务边界明令禁止运行 black（收口后再跑会产生抖动），
+#     故我未独立复核这一条，下方其余三条门禁数字均为我本人实测。
+# 已作废的历史基线（保留仅为解释旧文档里的数字从哪来）：收口前为
+#   `black --check bmmpy` 6/5、`black --check tests` 1/1（需重排 tests/test_bmmfile.py，
+#   tests/conftest.py 当时即干净）、`black --check bmmpy tests` 7/6。
+# 维护约定：禁止把 `black bmmpy tests` 与功能改动混在同一次提交。
+
+# ============================================================================
+# flake8 —— 注意：flake8 **不读取 pyproject.toml**（实测 flake8 7.3.0）
+# ============================================================================
+# 因此这里**不写** [tool.flake8] 表——写了也是死配置，只会让后人误以为改它生效。
+# flake8 只认 .flake8 / setup.cfg / tox.ini，而本任务被限定只能改动
+# requirements.txt / pyproject.toml / .gitattributes 三个文件，无法新增配置文件。
+# 落地命令（与上方 [tool.black] 的 100 列对齐；在仓库根目录执行；**口径必须含 tests**）：
+#   flake8 --max-line-length=100 --extend-ignore=E203,W503 bmmpy tests
+# 待办（须由有授权新增文件的任务执行）：把上述参数固化为 .flake8，并删除本注释块。
+#
+# 当前基线（我本人实测，取自本批源码修复 + black 收口后的工作区）：
+#   * 门禁口径 `flake8 --max-line-length=100 --extend-ignore=E203,W503 bmmpy tests`
+#     → **0 条（绿）**
+#   * 非门禁口径 `flake8 bmmpy tests`（默认 79 列）→ 29 条，且 **29 条全部是 E501**
+#     ⇒ 除行长外已不存在任何其它类别的违规。
+#   * 已作废的旧数字（勿再引用）：79 列 31 条、100 列 18 条。当时的 17 条非行长问题
+#     （W291×3 / W293×6 / F401×1 / F403×1 / F405×6）已随源码修复与 black 收口全部消失，
+#     其中 F401 是 bmmpy/bmminput.py 的死导入 `import win32gui`、F403/F405 是
+#     `from ctypes import *`，二者现已被显式导入取代（见 bmmpy/bmminput.py:13）。
+# 注：E203/W503 是 black 与 pycodestyle 的已知冲突（切片冒号、二元运算符断行），
+#     忽略它们不掩盖任何真实缺陷，属于标准做法。
+
+# ============================================================================
+# mypy
+# ============================================================================
+[tool.mypy]
+# 与 requires-python 下限一致：按 3.10 的语义检查，能挡住误用 3.11+ 才有的 API。
+python_version = "3.10"
+# ── 为什么必须固定 platform = "win32" ────────────────────────────────────
+# 触发问题的事实：bmmpy/bmminput.py:13 改为显式导入
+#   `from ctypes import Structure, byref, c_ulong, windll` 之后，本机（按 Linux 分析）报
+#     bmmpy/bmminput.py:13: error: Module "ctypes" has no attribute "windll"  [attr-defined]
+#   根因不在本仓库，而在 typeshed：ctypes 的存根把 `windll` / `oledll` 关在
+#   `if sys.platform == "win32":` 分支里，Linux 视角下这两个名字确实不存在。
+#   而 bmminput.py 本身就是 Windows-only 模块（依赖 pywin32），按 Linux 分析它是**用错了
+#   分析平台**，不是代码有错——这条错误是纯粹的误报，且会永久无法通过修代码消除。
+# 副作用实测为零（以下均为我本人实测）：
+#   * `mypy`（不带 platform，Linux 口径）            → 4 errors（3 条 win32 存根 + 1 条上述误报）
+#   * `mypy --platform win32`（不挂存根）            → **3 errors**（那条 ctypes 误报消失，
+#     **零新增错误**，其余 3 条仍是真实的 win32 存根缺失）
+#   * `PYTHONPATH=<types-pywin32 目录> mypy --platform win32` → **Success: no issues found
+#     in 11 source files**  ← 这是 CI 应当断言为 0 的口径
+#   * 反证 platform 与存根**两者缺一不可**：`PYTHONPATH=<存根> mypy`（Linux 口径）
+#     仍剩 1 error（还是那条 ctypes "windll"）。
+#   之所以敢全局设 win32 而不用别的招：本包除 Windows-only 的 bmminput.py 外
+#   **没有任何平台条件代码**，故切平台不会掩盖 Linux/macOS 分支的问题。
+# ⚠ 重新评估条件（务必遵守）：**将来一旦引入 Linux / macOS 专属代码路径**
+#   （例如 `if sys.platform == "linux"` 分支、fcntl、termios 之类），本设置会让那些分支
+#   在 mypy 眼里变成"win32 上的代码"，从而漏报甚至误报——届时必须改为按平台拆分检查
+#   （CI 里跑两次 mypy 并分别用 --platform linux / win32），而不是留在这里不管。
+# ⚠ mypy 的 `platform` 是**全局选项，不支持 per-module override**：不要试图写成
+#   `[[tool.mypy.overrides]] module = [...]  platform = "win32"`，mypy 会直接拒绝该键。
+#   也不要试图用 `# type: ignore[attr-defined]` 压掉这条误报——那等于给真实缺陷开门。
+platform = "win32"
+# 只检查 bmmpy/（11 个源文件）。tests/ 未纳入 mypy：虽然 tests 现已稳定且 flake8 / black
+# 的口径都已含它，但把 tests 并入 mypy 属**扩大门禁范围**，可能引入新的基线，须由负责人
+# 单独批准后再改 files = ["bmmpy", "tests"] 并复核新增错误。当前 CI 口径据此定为
+# 「mypy 断言 0 errors」，与「flake8 / black 覆盖 bmmpy+tests」并不矛盾。
+files = ["bmmpy"]
+show_error_codes = true
+pretty = true
+# 全局保持严格：缺存根一律报错，只在下面按模块精确豁免。
+ignore_missing_imports = false
+warn_redundant_casts = true
+warn_unused_ignores = true
+warn_unreachable = true
+# 未开 strict / disallow_untyped_defs 的原因（本批复核后给出**量化**依据）：
+#   bmmpy/adbhelper/adbutils.py 现有 47 个 def，其中 **0 个带返回值注解、47 个为 camelCase**。
+#   实测各档强度（同一工作区、files=["bmmpy"]）：
+#     `mypy`（当前配置）              → 4 errors
+#     `mypy --disallow-untyped-defs`  → 60 errors（即该开关一项就多引出 56 条缺注解告警）
+#     `mypy --strict`                 → **128 errors in 8 files**
+#   ⇒ 现在就开 strict 会把真实缺陷彻底淹没在告警里。还债方式：adbhelper 重构完成后
+#   分阶段开启 disallow_untyped_defs → strict，每阶段单独一次提交并复核新增条目。
+#
+# 保留 check_untyped_defs = true：实测这是本组配置里**只提高、不降低**门禁强度的开关。
+# 它把「无注解函数的函数体」也纳入检查。历史上（本批修复之前）它把 mypy 从
+# 「11 条缺存根 + 1 条真错」变成「4 条缺存根 + 5 条真错」，多抓出 4 个完全看不见的真实
+# 缺陷——即下方「已修复记录」里的第 2/3/4/5 条。这批缺陷已修，但该开关必须**继续保留**，
+# 否则 adbhelper 里将来新写的无注解函数体将重新回到无人检查的状态。
+check_untyped_defs = true
+
+[[tool.mypy.overrides]]
+# 掩盖内容（本机可见、且**当前仍然需要**本段）：本机 cv2 来自 Debian 的 python3-opencv
+#   4.6.0，实测 `os.path.exists(os.path.dirname(cv2.__file__) + '/py.typed') == False`，
+#   故 mypy 会报
+#     bmmpy/bmmimage.py:11: error: Cannot find implementation or library stub for
+#     module named "cv2"  [import-not-found]
+#   本批复核实测（在 /tmp 副本上仅删除本段、其余配置不动）：`mypy` 由 **4 errors → 5 errors**，
+#   新增的正是上面这条 ⇒ 本段的静音能力至今成立。
+#
+# 【历史掩盖范围：曾静音 2 条真实缺陷，本批已修复；保留本段记录作为经验，不要删】
+#   修复前那 2 条是：
+#     bmmpy/bmmimage.py  Incompatible return value type  [return-value]   ×2
+#   位置在 `return top_left, bottom_right`（**当前**行号 bmmpy/bmmimage.py:168 与 :236；
+#   修复前记录的 145 / 205 已因本批源码修复与 black 收口整体位移，勿再引用旧值）。
+#   根因：`top_left` 源自 `cv2.minMaxLoc()`（现 bmmpy/bmmimage.py:150 与 :221），官方存根
+#   把它的坐标点标为 `cv2.typing.Point`，即 `typing.Sequence[int]`（只约定长度 2，不是定长
+#   元组），与函数声明的 `tuple[int, int]` 不兼容。
+#   修复方式（用户裁决为「收窄」，且实测**未使用** cast / assert / type: ignore）：
+#     bmmpy/bmmimage.py:163 与 :231 改为
+#       top_left: tuple[int, int] = (int(best_loc[0]), int(best_loc[1]))
+#   用 int() 真构造 tuple[int, int]，使静态与运行时两个层面都确实成立；顺带修正了
+#   image_to_edges 的 docstring（原称输出 float，实测 dtype 为 uint8，见 bmmpy/bmmimage.py:41）。
+#
+# ⚠ 本批最该留下的一条经验（写给后来人）：**这 2 条缺陷在我这台机器上永远看不到。**
+#   本机 Debian cv2 没有 py.typed，mypy 连 cv2 的函数签名都读不到，因此无论删不删本段
+#   都不会报这两条；只有挂上带 py.typed 的 pip 版 opencv-python（负责人用 4.14 实测归零）
+#   才会显形。⇒ **「本机 mypy 通过」不能证明类型正确**，凡是依赖第三方类型存根的检查，
+#   必须在「按本仓库 requirements 安装依赖的环境」里再跑一遍才算数。
+#
+# 现在的删除条件（比原来更简单，因为缺陷已修）：本机装上门禁口径的 pip 版
+#   opencv-python 后删除本段，再跑 `mypy` 应仍为 Success；此刻本段失去存在价值。
+module = ["cv2", "cv2.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# 掩盖内容：本机 typeguard 是 Debian 自带的单文件模块
+#   /usr/lib/python3/dist-packages/typeguard.py（2.2.2），无 py.typed，导致
+#   bmmpy/{bmmfile,bmmimage,bmmhttp,bmmdatetime,bmmstring,bmmhash}.py 共 6 条
+#   error: Skipping analyzing "typeguard": module is installed, but missing library
+#   stubs or py.typed marker  [import-untyped]
+# 它掩盖的真实问题是：**本机 typeguard 版本仍低于本文件声明的 >=4,<5**。
+# 本批复核实测：在 /tmp 副本上仅删除本段重跑 mypy，`Skipping analyzing "typeguard"` 计数
+#   仍为 **6** ⇒ 本机至今没按 requirements 装上 4.x，本段仍在替环境不一致兜底。
+# 还债方式：`pip install -e ".[dev]"` 装上 4.x（实测 4.6.1 自带 typeguard/py.typed）后
+#           **必须删除本段**，让那 6 条 import-untyped 重新可见——它是版本对齐的探针。
+module = ["typeguard"]
+ignore_missing_imports = true
+
+# win32 存根：win32api / win32con / win32clipboard **永不加** ignore_missing_imports，
+# 让这 3 条 [import-untyped] 保持可见（原第 4 条 `win32gui` 是死导入，本批已从
+# bmmpy/bmminput.py 删除，现该文件只导入 win32api / win32con / win32clipboard，
+# 见 bmmpy/bmminput.py:10-12）。这 3 条由 dev 依赖 types-pywin32>=306 解决，**已实测有效**：
+#   * 准备：`pip install --target /tmp/site --no-deps types-pywin32`（写入 /tmp，未触碰
+#     ~/.local 与系统环境），产物形如 /tmp/site/win32api-stubs/{__init__.pyi,py.typed}；
+#   * 门禁口径 `PYTHONPATH=/tmp/site mypy --platform win32` → **Success: no issues found
+#     in 11 source files**（配置里已写死 platform 后，命令行不必再带 --platform）
+#   * 基线（不挂存根，platform=win32 已生效）→ **3 errors**，全是 win32 存根缺失；
+#   * `mypy -v` 可见 3 行 `Parsing /tmp/site/win32{api,con,clipboard}-stubs/__init__.pyi`。
+#   （历史数字 9 / 5 是本批源码修复之前的口径，已作废，勿再引用。）
+# ⚠ 踩过的坑（写给后来人，避免重复得出错误结论）：**用 MYPYPATH 挂载无效**。
+#   `MYPYPATH=/tmp/site mypy` 报出的 win32 存根错误**一条不少**。根因是 mypy 的
+#   `-stubs` 目录发现只走「已安装的 distribution」与 PYTHONPATH，**MYPYPATH 不参与**。
+#   所以验证存根是否生效必须用 PYTHONPATH，或直接 `pip install -e ".[dev]"`（天然满足）。
+# **明确禁止**：任何人不得为了消掉这 3 条而给 win32 加 ignore_missing_imports。那会把
+#   bmmpy/bmminput.py 中 win32api / win32con / win32clipboard 的**全部调用**静音成 Any，
+#   mypy 对该文件的类型检查实质归零——收益只是让 CI 变绿，代价是丢掉整条防线。
+
+# ── 缺陷登记：本文件曾暴露的 7 条真实缺陷【已全部修复，2026-12-02 本批收口】───────────────
+# 下面 7 条的**行号全部按修复后的当前工作区重新 grep 定位**（black 收口与源码修复使行号
+# 整体位移，旧记录里的 155 / 69 / 218 / 179 / 191 / 145 / 205 均已作废，勿照抄）。
+# 修复前这 7 条的暴露方式：第 1 条为默认口径可见；2/3/4/5 依赖 `check_untyped_defs = true`；
+# 6/7 依赖 pip 版 opencv 的 py.typed（本机看不到）。全部**未用 assert / cast / type: ignore
+# 走捷径**（复核命令：`grep -rn "type: ignore\|cast(\|assert " --include='*.py' bmmpy` → 无命中）。
+#   1) [var-annotated] bmmpy/bmmfile.py:156
+#      现状：`file_list: list[str] = []`，已显式标注，错误消失。
+#   2) [union-attr]   bmmpy/adbhelper/adbutils.py:71
+#      原问题：Popen(..., stdout=PIPE) 后直接 `.read()`，静态视角 stdout 是 IO[bytes] | None。
+#      现状：`stdout = pipe.stdout.read() if pipe.stdout is not None else b""`，用条件表达式
+#            收窄，**没有 assert、没有 cast、没有 type: ignore**（我已逐行复核）。
+#   3) [attr-defined] bmmpy/adbhelper/adbutils.py:232（原报错点）
+#      原问题：`pa` 一个变量兼作 list[str] 与 str，设备输出异常时必抛
+#              `AttributeError: 'list' object has no attribute 'split'` —— **是真实必崩路径**，
+#              不只是类型噪音。
+#      现状：223 行 `pa: list[str] = []` 只作列表，组件名改由独立的 str 变量 `component`
+#            持有（229-231 行），232 行对 component 调 .split("/")。负责人另用 8 种设备输出
+#            桩测（正常/空/列不足/无匹配/仅空白/多行/无斜杠/多匹配行）验证全部返回 str
+#            且正常路径逐字等价。
+#   4) [name-defined] bmmpy/bmminput.py:178
+#   5) [name-defined] bmmpy/bmminput.py:190
+#      原问题根因是 `from ctypes import *`；现改为 bmmpy/bmminput.py:13 的显式导入
+#      `from ctypes import Structure, byref, c_ulong, windll`，两条 name-defined 连带消失，
+#      同时让 flake8 的 F403×1 + F405×6 归零（并删掉了死导入 win32gui，消掉 F401×1）。
+#   6) [return-value] bmmpy/bmmimage.py:168
+#   7) [return-value] bmmpy/bmmimage.py:236
+#      现状见上方 cv2 override 段的记录（163 / 231 行用 int() 真构造 tuple[int, int]）。
+# 结论：本机 `mypy` 现在只剩 4 条，且**全部不是代码缺陷**——3 条缺 types-pywin32 存根、
+# 1 条是 typeshed 在 Linux 视角下对 ctypes.windll 的误报（已由 platform = "win32" 消除）。
+# 门禁口径 `PYTHONPATH=<types-pywin32 已安装位置> mypy` 应为 **0 errors**，CI 请断言为 0。
+
+# ============================================================================
+# pytest
+# ============================================================================
+[tool.pytest.ini_options]
+minversion = "7.0"
+testpaths = ["tests"]
+# 让 `import bmmpy` 在**没有** ~/.local/lib/python3.11/site-packages/bmmpy.pth 的机器上
+# 也能成立：把 rootdir（本文件所在目录，实测 rootdir=/home/hmy/develop/python/bmmpy）
+# 注入 sys.path。选它而不是依赖 tests/conftest.py 手工插 path 或 .pth 的理由：
+#   1) .pth 是 2024 年手工复制进 site-packages 的「假安装」残留（见 docs/bmmpy.pth），
+#      换机器/CI 上不存在，届时用例不是失败而是直接 ModuleNotFoundError；
+#   2) 配置声明式、随仓库走，比在 conftest.py 里硬编码路径更可移植；
+#   3) 该选项由 pytest 7.0 起内置（本机 7.2.1 实测有效），与本段 minversion = "7.0"
+#      及 dev 依赖 pytest>=7.2 一致。风险：若有人用 pytest<7 运行，此键会被静默忽略
+#      （未启用 --strict-config，故不会报错），此时退化为依赖 conftest.py 兜底。
+# 注：tests/conftest.py 仍保留其手工 sys.path 兜底（不在本任务的写入范围内），
+#     配置生效后该兜底成为冗余，可由负责人统一裁决是否删除。
+pythonpath = ["."]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+# -ra：汇总所有非 passed 用例的原因；--strict-markers：用未注册 marker 直接失败，
+# 避免拼错的 marker 静默地把用例跳过（那才是真正会掩盖缺陷的一类错误）。
+addopts = "-ra --strict-markers"
+# 刻意不设 filterwarnings = ["error"]：本机 Debian 依赖会抛 DeprecationWarning，
+# 一刀切转错误会让门禁红在一堆与本项目无关的告警上。待 tests 稳定后再单独评估。
+#
+# 当前基线（我本人实测）：`pytest -q` → **16 passed**，退出码 0。
+# 注意：本仓库新增 [tool.pytest.ini_options] 后，pytest 的 rootdir/inifile 已从
+#       「无配置文件」变为「pyproject.toml」（实测 `rootdir: /home/hmy/develop/python/bmmpy,
+#       configfile: pyproject.toml, testpaths: tests`）。
+
+# ============================================================================
+# 工程实践备忘（与门禁开关本身无关，但都已踩过一次以上，必须留在仓库里）
+# ============================================================================
+# ── 备忘 1：查看本仓库的改动范围，必须带 --ignore-cr-at-eol ──────────────────
+# 现象（我本人实测）：`git --no-pager diff --no-ext-diff --numstat` 把 bmmpy/bmminput.py
+#   报成 **286 增 / 287 删**（看起来像整文件重写），而真实改动只有 **4 增 / 5 删**
+#   （就是那几行导入段）；同一条命令加上 `--ignore-cr-at-eol` 后立刻变成 4 / 5。
+# 根因：.gitattributes 的 `* text=auto eol=lf` 已生效，但 bmmpy/bmminput.py 的
+#   **index 侧 blob 仍是 CRLF**（`git ls-files --eol` 显示 `i/crlf w/crlf`）。git 比对时
+#   把工作区行尾按属性规范化，结果等价于"每一行都不同"。这是行尾属性与 index 历史不一致
+#   造成的 **diff 假象**，不是有人真的重写了文件。
+# 佐证：git 自己就会警告「在 'bmmpy/bmminput.py' 的工作拷贝中，下次 Git 接触时 CRLF 将被
+#   LF 替换」；负责人另在独立仓库复现——把文件内容一字不改放回工作区，diff 仍显示 287/287。
+# 约定（所有人与所有工具链请遵守）：
+#   * 取 diff 证据一律用 `git --no-pager diff --no-ext-diff`（仓库全局 meld external diff
+#     与新版 git 不兼容，裸 `git diff` 会「致命错误：外部 diff 退出」）；
+#   * 只要涉及 bmmpy/bmminput.py 或 README.md（二者同为 i/crlf），**必须再加
+#     `--ignore-cr-at-eol`**，否则会得出"某人重写了整个文件"的错误结论；
+#   * 收敛该现象的唯一手段是一次 `git add --renormalize .` 的纯规范化提交，时机由维护者
+#     决定；本任务不执行（它会改写 bmmpy/bmminput.py 与 README.md 的字节内容）。
+#
+# ── 备忘 2：CI 复现步骤（跑完四道门禁应当全绿）───────────────────────────────
+# 前提：Python >= 3.10。以下四条命令即为门禁的完整口径。
+#
+#   1) python3 -m venv .venv && . .venv/bin/activate
+#   2) pip install -e ".[dev]"
+#      ↑ 这一步同时解决三个问题：装上 typeguard 4.x（满足 [project.dependencies]）、
+#        装上 pip 版 opencv-python（自带 cv2/py.typed）、装上 types-pywin32 到 venv 的
+#        site-packages（mypy 据此发现 win32 的 -stubs 目录）。
+#   3) flake8 --max-line-length=100 --extend-ignore=E203,W503 bmmpy tests
+#   4) black --check bmmpy tests
+#   5) mypy
+#   6) pytest -q
+#
+# 预期：3 与 4 无输出/全 unchanged；5 为 `Success: no issues found in 11 source files`
+#      （**0 errors**，CI 请把它断言为 0）；6 为 `16 passed`。
+# 为什么第 5 步在 venv 里不需要任何命令行参数：
+#   * `platform = "win32"` 已写死在 [tool.mypy]，typeshed 的 ctypes.windll 误报自动消失；
+#   * types-pywin32 经 `pip install -e ".[dev]"` 进入 site-packages，属于「已安装的
+#     distribution」，mypy 能正常发现其 -stubs 目录 ⇒ 3 条 win32 存根错误自动消失。
+#     这里**不能用 MYPYPATH 顶替**（mypy 的 -stubs 发现不看 MYPYPATH），也别指望
+#     `--platform` 之外的开关能绕过：实测 platform 与存根两者缺一，mypy 都还有残留错误。
+#   * 环境对齐后请顺手删除上面那个 `module = ["typeguard"]` 的 ignore_missing_imports
+#     override —— 它是"本机 typeguard 落后于声明"的探针，环境已对齐却还留着就是纯掩盖。

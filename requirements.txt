@@ -1,7 +1,42 @@
-# 运行时类型检查
-beartype
-# 基础计算
-numpy
-# 图像处理
-opencv-python
-
+# bmmpy 运行时依赖清单（最低支持 Python 3.10）
+#
+# ── 单一事实来源约定 ────────────────────────────────────────────────
+# 运行时依赖的**唯一定义处**是 pyproject.toml 的 [project.dependencies]；
+# 本文件只是它的等价安装入口，供 `pip install -r requirements.txt` 使用。
+# 新增或修改运行时依赖：必须先改 pyproject.toml，再同步本文件的对应行；
+# 禁止只改本文件（那样会让 `pip install .` 与 `pip install -r` 装出两套东西）。
+#
+# 同步校验（在仓库根目录执行；无输出且退出码 0 == 两边一致）：
+#   python3 -c "import tomllib,pathlib;a={d.strip() for d in tomllib.loads(pathlib.Path('pyproject.toml').read_text())['project']['dependencies']};b={l.strip() for l in pathlib.Path('requirements.txt').read_text(encoding='utf-8').splitlines() if l.strip() and not l.startswith('#')};print('OK' if a==b else f'漂移: 仅pyproject={sorted(a-b)} 仅requirements={sorted(b-a)}')"
+#   （依赖 Python 3.11+ 的 tomllib；在 3.10 上改用 pip install tomli 后替换 import）
+#
+# 开发依赖（black / flake8 / mypy / pytest）不在本文件，统一收在
+# pyproject.toml [project.optional-dependencies].dev，安装：pip install -e ".[dev]"
+# 理由：运行时清单会被下游用户安装，掺入工具链会污染其环境且放大冲突面。
+#
+# ── 依赖条目 ────────────────────────────────────────────────────────
+# 运行时类型检查：代码 6 个文件 `from typeguard import typechecked`
+#   （bmmfile.py:13 / bmmimage.py:12 / bmmhttp.py:12 / bmmdatetime.py:11 /
+#     bmmstring.py:10 / bmmhash.py:11）
+# 原条目 beartype 来自提交 2a00d34 解决合并冲突时保留错的一侧（`git show 2a00d34 -- requirements.txt`
+#   可看到只删掉了 `<<<<<<< HEAD` 标记而留下了 HEAD 侧的 beartype），全仓 0 处引用，故移除。
+# 版本约束依据（均为本机实测，非推测）：
+#   1) 本机 import 到的是 Debian 自带 /usr/lib/python3/dist-packages/typeguard.py，
+#      `importlib.metadata.version("typeguard")` = 2.2.2，无 __version__ 属性、无 py.typed；
+#      2.x 线最后一次发布是 2.13.3，已停止维护，**不满足**本条约束，需要执行
+#      `pip install -e .` 或 `pip install "typeguard>=4,<5"` 才能与本清单对齐。
+#   2) 4.6.1 的 METADATA: Requires-Python >=3.10、自带 typeguard/py.typed，
+#      与本文件的 requires-python 及 mypy 门禁一致；2.x 无 py.typed。
+#   3) 已用「pip download + 解包 + PYTHONPATH 覆盖」方式（不写入任何环境）实测 4.6.1
+#      能加载真实仓库模块 bmmpy.bmmstring 并拦截错误类型；异常类为
+#      typeguard.TypeCheckError（继承 Exception，**不是 TypeError 子类**）。
+#   上限 <5 的理由：2.x → 4.x 之间发生过「实现机制由运行时帧检查改为字节码重写」
+#   与「异常类型由 TypeError 改为 TypeCheckError」两次不兼容变更，主版本必须显式放行。
+typeguard>=4,<5
+# 基础计算（bmmpy/bmmimage.py: `import numpy as np`）
+# 下限取本机实测可用版本 1.24.2；上限 <3 防止 numpy 3.x 的 ABI/API 破坏性变更直接冲击下游。
+numpy>=1.24,<3
+# 图像处理（bmmpy/bmmimage.py: `import cv2`）
+# 本机 cv2 为 Debian python3-opencv 4.6.0（非 pip 安装）；下限取同系列，上限 <5
+# 因为 opencv 5.x 已发布且存在 API 变更，未在本仓库验证过。
+opencv-python>=4.6,<5
