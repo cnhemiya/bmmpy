@@ -1,0 +1,70 @@
+# ============================================================================
+# 行尾统一策略（新建本文件的依据：仓库此前无 .gitattributes）
+#
+# 策略：**仓库内部（index）一律存 LF，检出到工作区也写 LF。**
+#   * `text=auto` —— 让 git 自动识别文本文件，并在存入 index 时把 CRLF 规范化为 LF；
+#     真正的二进制文件不会被误伤（下方 binary 段显式兜底）。
+#   * `eol=lf`   —— 消除「同一份文件在 Windows 检出全是 CRLF、在 Linux 检出全是 LF，
+#     于是 git diff 大面积变红」的问题。维护者此前在 Windows 与 Linux 之间往返提交
+#     （bmmpy/bmminput.py 与 README.md 正是因为这样被存成了 CRLF）。
+#   * 不设 `working-tree-encoding`：仓库内所有文本文件均为 UTF-8（实测 file 判定），
+#     该指令只用于 GBK 等历史编码文件，乱用会引入转换失败风险。
+#
+# ⚠ 本文件只约束**今后**的 add/checkout 行为；新增它本身不会重写任何已跟踪文件。
+#    仓库现状（`git ls-files --eol` 实测）：
+#      i/crlf w/crlf  README.md
+#      i/crlf w/crlf  bmmpy/bmminput.py
+#      i/lf   w/lf    其余 13 个文件
+#    上面两条的 **index 侧也是 CRLF**（不只是工作区），因此本文件生效后需要维护者
+#    执行一次纯规范化提交才能收敛：
+#      git add --renormalize . && git commit -m "chore: normalize line endings to LF"
+#    该提交会改动 bmmpy/bmminput.py 与 README.md 的字节内容，**超出本任务被授权改动的
+#    三个文件范围，故本任务未执行**；见交付说明中的 `git status --short` 实测。
+# ============================================================================
+
+# ── 默认规则 ────────────────────────────────────────────────────────────
+* text=auto eol=lf
+
+# ── Windows 专用脚本：必须保持 CRLF，否则记事本/旧版 cmd 下行为异常 ──────
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# ── 对行尾敏感的文本：显式钉死 LF，不受开发者本地 core.autocrlf=true 影响 ──
+# .pth 文件会被 site-packages 逐行解析成路径（docs/bmmpy.pth 即此类），
+# 多余的 \r 会让 sys.path 里出现带回车的路径，属于静默故障。
+*.sh text eol=lf
+*.py text eol=lf
+*.pyi text eol=lf
+*.pth text eol=lf
+*.toml text eol=lf
+*.cfg text eol=lf
+*.ini text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.md text eol=lf
+*.txt text eol=lf
+*.rst text eol=lf
+.gitattributes text eol=lf
+.gitignore text eol=lf
+LICENSE text eol=lf
+
+# ── 二进制：禁止任何形式的换行转换与文本 diff ────────────────────────────
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.bmp binary
+*.ico binary
+*.tif binary
+*.tiff binary
+*.webp binary
+*.pdf binary
+*.pyc binary
+*.so binary
+*.dll binary
+*.exe binary
+*.zip binary
+*.gz binary
+*.tar binary
+*.whl binary
